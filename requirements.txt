@@ -1,0 +1,10 @@
+streamlit
+pandas
+openpyxl
+pypdf
+chromadb
+sentence-transformers
+google-genai
+requests
+beautifulsoup4
+python-dotenv

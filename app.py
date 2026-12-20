@@ -1,0 +1,214 @@
+import os
+import json
+import streamlit as st
+import pandas as pd
+from pypdf import PdfReader
+from rag_engine import ask_legal_assistant
+
+st.set_page_config(page_title="Kurumsal Hukuk ve Teşvik Asistanı", page_icon="⚖️", layout="wide")
+
+st.markdown(
+    """
+    <style>
+    section[data-testid="stSidebar"] a {
+        color: #E0E0E0 !important;
+        text-decoration: none !important;
+        font-size: 0.88rem !important;
+        line-height: 1.4 !important;
+        display: block;
+        padding: 4px 0;
+        border-bottom: 1px solid #2a2a2a;
+    }
+    section[data-testid="stSidebar"] a:hover {
+        color: #FFFFFF !important;
+        padding-left: 4px;
+        transition: all 0.2s ease;
+    }
+    section[data-testid="stSidebar"] ul {
+        list-style: none !important;
+        padding-left: 0 !important;
+        margin: 0 !important;
+    }
+    section[data-testid="stSidebar"] li {
+        margin-bottom: 4px !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+st.title("⚖️ Kurumsal Hukuk, Sözleşme ve Teşvik Asistanı")
+st.caption("Yerel, kaynaklı mevzuat arama, sözleşme risk analizi ve toplu teşvik ön eleme aracı")
+
+# --- Yan Panel ---
+with st.sidebar:
+    st.header("Ayarlar")
+    top_k = st.slider("İncelenecek Madde Sayısı (Top-K)", 3, 15, 8)
+    if st.button("Sohbeti Temizle", use_container_width=True):
+        st.session_state.messages = []
+        st.rerun()
+
+    st.divider()
+    st.subheader("Mevzuat Kapsamı")
+    st.caption("Sistem 13 temel kanunu (5.284 madde) tarar ve yalnızca bağlamda yer alan maddelere dayanarak yanıt verir.")
+
+    st.divider()
+    st.subheader("Resmi Gazete Senkronizasyonu")
+    sync_file = os.path.join("data", "last_sync.json")
+    if os.path.exists(sync_file):
+        try:
+            with open(sync_file, "r", encoding="utf-8") as f:
+                sync_info = json.load(f)
+            st.caption(f"**Son Kontrol:** {sync_info.get('son_kontrol', '-')}")
+            st.caption(f"**Bulunan Kayıt:** {sync_info.get('bulunan_kayit', 0)}")
+            if sync_info.get("durum") == "Basarili":
+                st.success("Durum: Güncel")
+            else:
+                st.error(f"Durum: {sync_info.get('durum', '-')}")
+
+            dosya_yolu = sync_info.get("dosya", "")
+            if dosya_yolu and os.path.exists(dosya_yolu):
+                with st.expander("Günün Resmi Gazete Başlıkları"):
+                    with open(dosya_yolu, "r", encoding="utf-8") as rf:
+                        kayitlar = json.load(rf)
+                    for k in kayitlar:
+                        st.markdown(f"- [{k['baslik']}]({k['url']})")
+        except Exception as e:
+            st.warning(f"Senkronizasyon okunamadı: {e}")
+    else:
+        st.info("Henüz senkronizasyon yapılmadı.")
+
+    st.divider()
+    st.subheader("Hızlı Demo Soruları")
+    for q in [
+        "4857 sayılı İş Kanunu'na göre işçinin haklı nedenle derhal fesih sebepleri nelerdir?",
+        "İşveren işçiyi hangi hallerde haklı nedenle derhal işten çıkarabilir?",
+        "Kiracı kirasını ödemezse ev sahibinin hakları nelerdir?",
+    ]:
+        if st.button(q, use_container_width=True):
+            st.session_state["pending_prompt"] = q
+            st.rerun()
+
+tab1, tab2, tab3 = st.tabs(["Mevzuat Asistanı", "Sözleşme Risk Analizi (PDF)", "Toplu Teşvik Ön Eleme (Excel/CSV)"])
+
+# --- Sekme 1: Mevzuat Asistanı ---
+with tab1:
+    if "messages" not in st.session_state:
+        st.session_state.messages = []
+
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg.get("sources"):
+                with st.expander("Dayanak Kanun Maddelerini Göster"):
+                    for s in msg["sources"]:
+                        st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
+                        st.caption(s["metin"])
+
+    prompt = st.chat_input("Hukuki sorunuzu yazın...")
+    if "pending_prompt" in st.session_state:
+        prompt = st.session_state.pop("pending_prompt")
+
+    if prompt:
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        with st.chat_message("assistant"):
+            with st.spinner("Mevzuat taranıyor..."):
+                answer, sources = ask_legal_assistant(prompt, top_k=top_k)
+            st.markdown(answer)
+            if sources:
+                with st.expander("Dayanak Kanun Maddelerini Göster"):
+                    for s in sources:
+                        st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
+                        st.caption(s["metin"])
+        st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
+
+# --- Sekme 2: Sözleşme Risk Analizi ---
+with tab2:
+    st.subheader("Sözleşme PDF Yükle ve Risk Analizi Yap")
+    pdf = st.file_uploader("Sözleşme dosyası (.pdf)", type=["pdf"])
+    odak = st.selectbox("Analiz Odağı", ["Genel Risk Analizi (TBK / TTK)", "Kira Sözleşmesi (TBK)", "İş Sözleşmesi (4857)"])
+    if pdf is not None:
+        try:
+            reader = PdfReader(pdf)
+            text = "\n\n".join(p.extract_text() or "" for p in reader.pages).strip()
+            if not text:
+                st.warning("PDF dosyasından metin okunamadı.")
+            else:
+                st.success(f"PDF okundu ({len(reader.pages)} sayfa).")
+                if st.button("Sözleşmeyi Analiz Et", type="primary"):
+                    q = f"Aşağıdaki sözleşmeyi '{odak}' çerçevesinde incele. Yüksek riskli maddeleri, eksikleri, dayanak kanun maddelerini ve önerilen revizyonları raporla:\n\n{text[:12000]}"
+                    with st.spinner("Sözleşme analiz ediliyor..."):
+                        rapor, kaynaklar = ask_legal_assistant(q, top_k=max(top_k, 10))
+                    st.markdown(rapor)
+                    if kaynaklar:
+                        with st.expander("Dayanak Kanun Maddeleri"):
+                            for s in kaynaklar:
+                                st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
+                                st.caption(s["metin"])
+        except Exception as e:
+            st.error(f"PDF hatası: {e}")
+
+# --- Sekme 3: Toplu Teşvik Ön Eleme + AI Raporu ---
+with tab3:
+    st.subheader("Toplu Teşvik ve Ar-Ge Ön Eleme")
+    sablon = pd.DataFrame([{
+        "Firma Adi": "Örnek Firma A.Ş.", "Sektor": "Yazılım / Bilişim", "Calisan Sayisi": 25,
+        "Ar-Ge Var Mi (Evet/Hayir)": "Evet", "Teknopark Hedefi (Evet/Hayir)": "Evet",
+        "Ihracat Var Mi (Evet/Hayir)": "Evet", "Yatirim Plani (Evet/Hayir)": "Hayır",
+        "Yeni Istihdam (Evet/Hayir)": "Evet",
+    }])
+    st.download_button("Örnek Şablon İndir (.csv)", sablon.to_csv(index=False).encode("utf-8-sig"), "sablon.csv", "text/csv")
+
+    dosya = st.file_uploader("Müşteri Listesi Yükle (.xlsx veya .csv)", type=["xlsx", "csv"])
+
+    def evet_mi(val):
+        return str(val).strip().lower() in ["evet", "e", "1", "true", "var"]
+
+    def tesvik_bul(r):
+        d = []
+        s = str(r.get("Sektor", "")).lower()
+        c = int(r.get("Calisan Sayisi", 0)) if str(r.get("Calisan Sayisi", "0")).isdigit() else 0
+        if evet_mi(r.get("Ar-Ge Var Mi (Evet/Hayir)", "")):
+            d.append("TÜBİTAK")
+            if c >= 15:
+                d.append("Ar-Ge Merkezi")
+        if evet_mi(r.get("Teknopark Hedefi (Evet/Hayir)", "")) or any(k in s for k in ["yazılım", "yazilim", "bilişim", "bilisim"]):
+            d.append("Teknopark (4691)")
+        if 0 < c < 250:
+            d.append("KOSGEB")
+        if evet_mi(r.get("Yatirim Plani (Evet/Hayir)", "")):
+            d.append("Yatırım Teşvik Belgesi")
+        if evet_mi(r.get("Ihracat Var Mi (Evet/Hayir)", "")):
+            d.append("E-Turquality" if any(k in s for k in ["yazılım", "e-ticaret", "dijital"]) else "İhracat Destekleri")
+        if evet_mi(r.get("Yeni Istihdam (Evet/Hayir)", "")):
+            d.append("İŞKUR Teşvikleri")
+        return ", ".join(d) if d else "Manuel İnceleme"
+
+    if dosya is not None:
+        try:
+            df = pd.read_csv(dosya) if dosya.name.endswith(".csv") else pd.read_excel(dosya)
+            df = df.dropna(how="all").reset_index(drop=True)
+            df["Uygun Destekler"] = df.apply(tesvik_bul, axis=1)
+            st.dataframe(df, use_container_width=True)
+            st.download_button("Sonuçları İndir (.csv)", df.to_csv(index=False).encode("utf-8-sig"), "sonuclar.csv", "text/csv")
+
+            st.divider()
+            st.markdown("### Seçili Firma İçin Mevzuat Dayanaklı AI Raporu")
+            if "Firma Adi" in df.columns and len(df) > 0:
+                secilen = st.selectbox("Firma seçin:", df["Firma Adi"].astype(str).tolist())
+                satir = df[df["Firma Adi"].astype(str) == secilen].iloc[0]
+                if st.button("Mevzuat Dayanaklı AI Raporu Üret", type="primary"):
+                    ozet = "\n".join(f"{col}: {satir[col]}" for col in df.columns)
+                    ai_q = f"Aşağıdaki firma profili için kurumsal ön değerlendirme raporu hazırla. Yalnızca bağlamdaki kanun maddelerine dayan; veritabanında olmayan teşvik tebliğleri için güncel tebliğ kontrolü önerilir notu düş:\n\n{ozet}"
+                    with st.spinner(f"{secilen} için AI raporu hazırlanıyor..."):
+                        rapor, kaynaklar = ask_legal_assistant(ai_q, top_k=max(top_k, 10))
+                    st.markdown(rapor)
+                    if kaynaklar:
+                        with st.expander("Raporda Kullanılan Kanun Maddeleri"):
+                            for s in kaynaklar:
+                                st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
+                                st.caption(s["metin"])
+        except Exception as e:
+            st.error(f"Dosya hatası: {e}")
