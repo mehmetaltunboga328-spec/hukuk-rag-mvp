@@ -39,7 +39,29 @@ st.markdown(
 )
 
 st.title("⚖️ Kurumsal Hukuk, Sözleşme ve Teşvik Asistanı")
-st.caption("Yerel, kaynaklı mevzuat arama, sözleşme risk analizi ve şirket teşvik analizi aracı")
+st.caption("4 katmanlı mevzuat + Yargıtay içtihat araması, sözleşme risk analizi ve şirket teşvik analizi aracı")
+
+
+def render_sources(sources):
+    """Kanun maddeleri ve Yargıtay emsal kararlarını ayrı açılır kutularda gösterir."""
+    if not sources:
+        return
+
+    kanun_kaynaklari = [s for s in sources if s.get("tur", "kanun") != "yargitay"]
+    yargitay_kaynaklari = [s for s in sources if s.get("tur") == "yargitay"]
+
+    if kanun_kaynaklari:
+        with st.expander(f"📘 Dayanak Kanun Maddelerini Göster ({len(kanun_kaynaklari)})"):
+            for s in kanun_kaynaklari:
+                st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
+                st.caption(s["metin"])
+
+    if yargitay_kaynaklari:
+        with st.expander(f"🏛️ İlgili Yargıtay Emsal Kararlarını Göster ({len(yargitay_kaynaklari)})"):
+            for s in yargitay_kaynaklari:
+                st.markdown(f"**{s['kanun']}** — *{s['madde']}*")
+                st.caption(s["metin"])
+
 
 def resmi_gazete_kayitlarini_bul(sync_info):
     """Windows/Linux yol farklarını tolere ederek Resmi Gazete JSON dosyasını bulur."""
@@ -66,17 +88,22 @@ def resmi_gazete_kayitlarini_bul(sync_info):
 
     return None
 
+
 # --- Yan Panel ---
 with st.sidebar:
     st.header("Ayarlar")
     top_k = st.slider("İncelenecek Madde Sayısı (Top-K)", 3, 15, 8)
+    yargitay_top_k = st.slider("İncelenecek Yargıtay Kararı Sayısı", 1, 5, 3)
     if st.button("Sohbeti Temizle", use_container_width=True):
         st.session_state.messages = []
         st.rerun()
 
     st.divider()
-    st.subheader("Mevzuat Kapsamı")
-    st.caption("Sistem 13 temel kanunu (5.284 madde) tarar ve yalnızca bağlamda yer alan maddelere dayanarak yanıt verir.")
+    st.subheader("Mevzuat ve İçtihat Kapsamı")
+    st.caption(
+        "Sistem 13 temel kanunu (5.284 madde) ve Yargıtay emsal kararlarını paralel tarar; "
+        "yalnızca bağlamda yer alan kaynaklara dayanarak 4 katmanlı yanıt üretir."
+    )
 
     st.divider()
     st.subheader("Resmi Gazete Senkronizasyonu")
@@ -117,8 +144,8 @@ with st.sidebar:
     st.divider()
     st.subheader("Hızlı Demo Soruları")
     for q in [
+        "Fazla mesai ücretim ödenmediği için işten ayrılırsam kıdem ve ihbar tazminatı alabilir miyim?",
         "4857 sayılı İş Kanunu'na göre işçinin haklı nedenle derhal fesih sebepleri nelerdir?",
-        "İşveren işçiyi hangi hallerde haklı nedenle derhal işten çıkarabilir?",
         "Kiracı kirasını ödemezse ev sahibinin hakları nelerdir?",
     ]:
         if st.button(q, use_container_width=True):
@@ -133,7 +160,7 @@ tab1, tab2, tab3 = st.tabs([
 
 # --- Sekme 1: Mevzuat Asistanı ---
 with tab1:
-    st.caption("13 temel Türk kanununda (İş, Borçlar, Ticaret, Tüketici vb.) madde numaralı hukuki sorular sorabilirsiniz.")
+    st.caption("13 temel Türk kanununda ve Yargıtay emsal kararlarında kaynaklı hukuki sorular sorabilirsiniz.")
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
@@ -141,10 +168,7 @@ with tab1:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
             if msg.get("sources"):
-                with st.expander("Dayanak Kanun Maddelerini Göster"):
-                    for s in msg["sources"]:
-                        st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
-                        st.caption(s["metin"])
+                render_sources(msg["sources"])
 
     prompt = st.chat_input("Hukuki sorunuzu yazın...")
     if "pending_prompt" in st.session_state:
@@ -155,14 +179,14 @@ with tab1:
         with st.chat_message("user"):
             st.markdown(prompt)
         with st.chat_message("assistant"):
-            with st.spinner("Mevzuat taranıyor..."):
-                answer, sources = ask_legal_assistant(prompt, top_k=top_k)
+            with st.spinner("Mevzuat ve Yargıtay emsalleri taranıyor..."):
+                answer, sources = ask_legal_assistant(
+                    prompt,
+                    top_k=top_k,
+                    yargitay_top_k=yargitay_top_k
+                )
             st.markdown(answer)
-            if sources:
-                with st.expander("Dayanak Kanun Maddelerini Göster"):
-                    for s in sources:
-                        st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
-                        st.caption(s["metin"])
+            render_sources(sources)
         st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
 
 # --- Sekme 2: Sözleşme Risk Analizi (PDF) ---
@@ -182,13 +206,13 @@ with tab2:
                 if st.button("Sözleşmeyi Analiz Et", type="primary"):
                     q = f"Aşağıdaki sözleşmeyi '{odak}' çerçevesinde incele. Yüksek riskli maddeleri, eksikleri, dayanak kanun maddelerini ve önerilen revizyonları raporla:\n\n{text[:12000]}"
                     with st.spinner("Sözleşme analiz ediliyor..."):
-                        rapor, kaynaklar = ask_legal_assistant(q, top_k=max(top_k, 10))
+                        rapor, kaynaklar = ask_legal_assistant(
+                            q,
+                            top_k=max(top_k, 10),
+                            yargitay_top_k=yargitay_top_k
+                        )
                     st.markdown(rapor)
-                    if kaynaklar:
-                        with st.expander("Dayanak Kanun Maddeleri"):
-                            for s in kaynaklar:
-                                st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
-                                st.caption(s["metin"])
+                    render_sources(kaynaklar)
         except Exception as e:
             st.error(f"PDF hatası: {e}")
 
@@ -246,12 +270,12 @@ with tab3:
                     ozet = "\n".join(f"{col}: {satir[col]}" for col in df.columns)
                     ai_q = f"Aşağıdaki firma profili için kurumsal ön değerlendirme raporu hazırla. Yalnızca bağlamdaki kanun maddelerine dayan; veritabanında olmayan teşvik tebliğleri için güncel tebliğ kontrolü önerilir notu düş:\n\n{ozet}"
                     with st.spinner(f"{secilen} için AI raporu hazırlanıyor..."):
-                        rapor, kaynaklar = ask_legal_assistant(ai_q, top_k=max(top_k, 10))
+                        rapor, kaynaklar = ask_legal_assistant(
+                            ai_q,
+                            top_k=max(top_k, 10),
+                            yargitay_top_k=yargitay_top_k
+                        )
                     st.markdown(rapor)
-                    if kaynaklar:
-                        with st.expander("Raporda Kullanılan Kanun Maddeleri"):
-                            for s in kaynaklar:
-                                st.markdown(f"**{s['kanun']} - Madde {s['madde']}**")
-                                st.caption(s["metin"])
+                    render_sources(kaynaklar)
         except Exception as e:
             st.error(f"Dosya hatası: {e}")
