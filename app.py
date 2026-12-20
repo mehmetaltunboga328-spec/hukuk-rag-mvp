@@ -39,20 +39,18 @@ st.markdown(
 )
 
 st.title("⚖️ Kurumsal Hukuk, Sözleşme ve Teşvik Asistanı")
-st.caption("Yerel, kaynaklı mevzuat arama, sözleşme risk analizi ve toplu teşvik ön eleme aracı")
+st.caption("Yerel, kaynaklı mevzuat arama, sözleşme risk analizi ve şirket teşvik analizi aracı")
 
 def resmi_gazete_kayitlarini_bul(sync_info):
     """Windows/Linux yol farklarını tolere ederek Resmi Gazete JSON dosyasını bulur."""
     aday_yollar = []
     dosya_yolu = str(sync_info.get("dosya", "")).strip()
     if dosya_yolu:
-        # Ters slaşları ileri slaşa çevir ve dosya adını ayrıca dene
         norm_yol = dosya_yolu.replace("\\", "/")
         aday_yollar.append(norm_yol)
         aday_yollar.append(os.path.join("data", os.path.basename(norm_yol)))
         aday_yollar.append(os.path.join("data", "resmi_gazete", os.path.basename(norm_yol)))
 
-    # Aday yollarda bulamazsa data klasörü altındaki en güncel rg/resmi_gazete JSON dosyasını ara
     for yol in aday_yollar:
         if os.path.exists(yol) and os.path.isfile(yol):
             return yol
@@ -127,10 +125,15 @@ with st.sidebar:
             st.session_state["pending_prompt"] = q
             st.rerun()
 
-tab1, tab2, tab3 = st.tabs(["Mevzuat Asistanı", "Sözleşme Risk Analizi (PDF)", "Toplu Teşvik Ön Eleme (Excel/CSV)"])
+tab1, tab2, tab3 = st.tabs([
+    "Mevzuat Asistanı",
+    "Sözleşme Risk Analizi (PDF)",
+    "Şirket Teşvik Analizi (Excel/CSV)"
+])
 
 # --- Sekme 1: Mevzuat Asistanı ---
 with tab1:
+    st.caption("13 temel Türk kanununda (İş, Borçlar, Ticaret, Tüketici vb.) madde numaralı hukuki sorular sorabilirsiniz.")
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
@@ -162,9 +165,10 @@ with tab1:
                         st.caption(s["metin"])
         st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
 
-# --- Sekme 2: Sözleşme Risk Analizi ---
+# --- Sekme 2: Sözleşme Risk Analizi (PDF) ---
 with tab2:
     st.subheader("Sözleşme PDF Yükle ve Risk Analizi Yap")
+    st.caption("PDF formatındaki sözleşmenizi yükleyin; riskli maddeleri, eksikleri ve önerilen düzenlemeleri raporlayalım.")
     pdf = st.file_uploader("Sözleşme dosyası (.pdf)", type=["pdf"])
     odak = st.selectbox("Analiz Odağı", ["Genel Risk Analizi (TBK / TTK)", "Kira Sözleşmesi (TBK)", "İş Sözleşmesi (4857)"])
     if pdf is not None:
@@ -188,9 +192,10 @@ with tab2:
         except Exception as e:
             st.error(f"PDF hatası: {e}")
 
-# --- Sekme 3: Toplu Teşvik Ön Eleme + AI Raporu ---
+# --- Sekme 3: Şirket Teşvik Analizi (Excel/CSV) ---
 with tab3:
-    st.subheader("Toplu Teşvik ve Ar-Ge Ön Eleme")
+    st.subheader("Şirket Teşvik Analizi")
+    st.caption("Şirket listenizi (.xlsx veya .csv) yükleyin; her firma için uygun devlet desteklerini listeleyelim ve isterseniz mevzuat dayanaklı AI raporu üretelim.")
     sablon = pd.DataFrame([{
         "Firma Adi": "Örnek Firma A.Ş.", "Sektor": "Yazılım / Bilişim", "Calisan Sayisi": 25,
         "Ar-Ge Var Mi (Evet/Hayir)": "Evet", "Teknopark Hedefi (Evet/Hayir)": "Evet",
