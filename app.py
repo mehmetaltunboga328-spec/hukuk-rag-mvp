@@ -1,5 +1,6 @@
 import os
 import json
+import glob
 import streamlit as st
 import pandas as pd
 from pypdf import PdfReader
@@ -40,6 +41,33 @@ st.markdown(
 st.title("⚖️ Kurumsal Hukuk, Sözleşme ve Teşvik Asistanı")
 st.caption("Yerel, kaynaklı mevzuat arama, sözleşme risk analizi ve toplu teşvik ön eleme aracı")
 
+def resmi_gazete_kayitlarini_bul(sync_info):
+    """Windows/Linux yol farklarını tolere ederek Resmi Gazete JSON dosyasını bulur."""
+    aday_yollar = []
+    dosya_yolu = str(sync_info.get("dosya", "")).strip()
+    if dosya_yolu:
+        # Ters slaşları ileri slaşa çevir ve dosya adını ayrıca dene
+        norm_yol = dosya_yolu.replace("\\", "/")
+        aday_yollar.append(norm_yol)
+        aday_yollar.append(os.path.join("data", os.path.basename(norm_yol)))
+        aday_yollar.append(os.path.join("data", "resmi_gazete", os.path.basename(norm_yol)))
+
+    # Aday yollarda bulamazsa data klasörü altındaki en güncel rg/resmi_gazete JSON dosyasını ara
+    for yol in aday_yollar:
+        if os.path.exists(yol) and os.path.isfile(yol):
+            return yol
+
+    for desen in [
+        os.path.join("data", "resmi_gazete", "*.json"),
+        os.path.join("data", "*gazete*.json"),
+        os.path.join("data", "*rg*.json"),
+    ]:
+        bulunanlar = sorted(glob.glob(desen), reverse=True)
+        if bulunanlar:
+            return bulunanlar[0]
+
+    return None
+
 # --- Yan Panel ---
 with st.sidebar:
     st.header("Ayarlar")
@@ -66,13 +94,23 @@ with st.sidebar:
             else:
                 st.error(f"Durum: {sync_info.get('durum', '-')}")
 
-            dosya_yolu = sync_info.get("dosya", "")
-            if dosya_yolu and os.path.exists(dosya_yolu):
-                with st.expander("Günün Resmi Gazete Başlıkları"):
-                    with open(dosya_yolu, "r", encoding="utf-8") as rf:
+            bulunan_dosya = resmi_gazete_kayitlarini_bul(sync_info)
+            if bulunan_dosya:
+                with st.expander("Günün Resmi Gazete Başlıkları", expanded=True):
+                    with open(bulunan_dosya, "r", encoding="utf-8") as rf:
                         kayitlar = json.load(rf)
-                    for k in kayitlar:
-                        st.markdown(f"- [{k['baslik']}]({k['url']})")
+                    if isinstance(kayitlar, list) and kayitlar:
+                        for k in kayitlar:
+                            baslik = k.get("baslik") or k.get("title") or "Kayıt"
+                            url = k.get("url") or k.get("link") or ""
+                            if url:
+                                st.markdown(f"- [{baslik}]({url})")
+                            else:
+                                st.markdown(f"- {baslik}")
+                    else:
+                        st.caption("Kayıt dosyası boş görünüyor.")
+            else:
+                st.caption("Başlık dosyası sunucuda bulunamadı.")
         except Exception as e:
             st.warning(f"Senkronizasyon okunamadı: {e}")
     else:
