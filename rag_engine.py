@@ -1,4 +1,5 @@
 import os
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 import chromadb
 from chromadb.utils import embedding_functions
@@ -17,11 +18,18 @@ _chroma_client = None
 _yargitay_model = None
 
 
+_chroma_lock = Lock()
+
 def get_chroma_client():
     global _chroma_client
-    if _chroma_client is None:
-        _chroma_client = chromadb.PersistentClient(path=DB_DIR)
-    return _chroma_client
+
+    with _chroma_lock:
+        if _chroma_client is None:
+            _chroma_client = chromadb.PersistentClient(
+                path=DB_DIR
+            )
+
+        return _chroma_client
 
 
 def get_embedding_function():
